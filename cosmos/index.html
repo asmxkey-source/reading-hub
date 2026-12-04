@@ -485,6 +485,7 @@ const CONFIG = {
   startPage: 7,
   endPage: 693,
   pagesPerSession: 30,
+  holidays: ['2026-12-25', '2027-01-01'],  // 쉬는 날(공휴일)
   today: null,
 };
 
@@ -505,7 +506,7 @@ function generateSchedule() {
   const start = parseDate(CONFIG.startDate);
   let cur = new Date(start);
   for (let i = 1; i <= CONFIG.totalSessions; i++) {
-    while (cur.getDay() === 0 || cur.getDay() === 6) cur.setDate(cur.getDate()+1);
+    while (cur.getDay() === 0 || cur.getDay() === 6 || (CONFIG.holidays || []).includes(fmtDate(cur))) cur.setDate(cur.getDate()+1);
     let sp, ep;
     if (i === 1) {
       sp = CONFIG.startPage;
