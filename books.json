@@ -2,11 +2,29 @@
   "hubTitle": "독서 기록",
   "books": [
     {
+      "slug": "cosmos",
+      "type": "group",
+      "title": "코스모스",
+      "author": "칼 세이건",
+      "members": [
+        "규리",
+        "진영",
+        "주연"
+      ],
+      "startDate": "2026-12-14",
+      "endDate": "2027-01-14",
+      "totalSessions": 24,
+      "status": "auto"
+    },
+    {
       "slug": "sapiens",
       "type": "group",
       "title": "사피엔스",
       "author": "유발 하라리",
-      "members": ["규리", "진영"],
+      "members": [
+        "규리",
+        "진영"
+      ],
       "startDate": "2026-10-19",
       "endDate": "2026-11-13",
       "totalSessions": 20,
@@ -17,7 +35,10 @@
       "type": "group",
       "title": "마침내 특이점이 시작된다",
       "author": "레이 커즈와일",
-      "members": ["규리", "진영"],
+      "members": [
+        "규리",
+        "진영"
+      ],
       "startDate": "2026-06-29",
       "endDate": "2026-07-16",
       "totalSessions": 14,
@@ -28,7 +49,11 @@
       "type": "group",
       "title": "특이점이 온다",
       "author": "레이 커즈와일",
-      "members": ["규리", "진영", "유리"],
+      "members": [
+        "규리",
+        "진영",
+        "유리"
+      ],
       "startDate": "2026-05-11",
       "endDate": "2026-06-11",
       "totalSessions": 24,
