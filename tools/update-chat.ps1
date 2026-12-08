@@ -36,7 +36,8 @@ if ($File) {
 }
 
 $head = Get-Content -Path $src.FullName -Encoding UTF8 -TotalCount 2
-$count = (Select-String -Path $src.FullName -Pattern '회\s*차\s*미\s*션\s*완\s*료' -Encoding UTF8).Count
+# 대시보드와 같은 기준: 메시지 첫머리([닉네임] [오전/오후 H:MM]) 바로 뒤의 "M/D 이름_N회차 미션완료"만 셈(공지·예시 제외)
+$count = (Select-String -Path $src.FullName -Pattern '^\[[^\]]+\]\s*\[(오전|오후)\s*\d{1,2}:\d{2}\]\s*\d{1,2}[/.]\d{1,2}\s+[^\s_]+\s*_\s*\d+\s*회\s*차\s*미\s*션\s*완\s*료' -Encoding UTF8).Count
 
 Write-Host "반영할 파일 : $($src.FullName)"
 Write-Host "저장 시각   : $($src.LastWriteTime)"
