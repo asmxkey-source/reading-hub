@@ -275,7 +275,7 @@
     border-radius: var(--radius-card);
   }
 
-  .person-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+  .person-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
   .person {
     background: var(--surface);
     border: 1px solid var(--line);
@@ -294,6 +294,11 @@
   .person .bar > div { height: 100%; background: var(--accent); border-radius: 9999px; transition: width 0.4s ease; }
   .person .stats { font-size: 13px; color: var(--ink-soft); display: flex; gap: 14px; }
   .person .stats b { color: var(--ink); font-weight: 600; }
+  /* 자유 완독(원하는 날, 원하는 분량) 참여자 */
+  .free-person .bar { position: relative; overflow: visible; }
+  .cell.free-none { color: var(--ink-faint); background: transparent; border-color: transparent; }
+  .free-person .group-mark { position: absolute; top: -5px; width: 2px; height: 16px; background: var(--ink); border-radius: 1px; }
+  .free-tag { font-size: 11px; font-weight: 600; color: var(--ink-soft); border: 1px solid var(--line); border-radius: 9999px; padding: 1px 7px; margin-left: 6px; vertical-align: 2px; white-space: nowrap; }
 
   table.matrix {
     width: 100%;
@@ -436,6 +441,7 @@
     <div class="person-grid" id="people-grid"></div>
   </section>
 
+
   <section id="matrix-section">
     <h2>회차별 현황</h2>
     <div class="legend">
@@ -480,6 +486,10 @@ const CONFIG = {
     author: '칼 세이건',
   },
   members: ['규리', '진영', '주연'],
+  // 자유 완독 참여자: 정해진 회차 없이 원하는 날 원하는 분량만큼 읽음.
+  // 카톡 첫 줄 "M/D 이름_120쪽" 처럼 이름_ 뒤의 마지막 숫자를 '여기까지 읽음'으로 인식
+  // (p.120 / 120p / 120쪽 / 120페이지 / 120 / 31~120 모두 가능). 회차표·완료율 집계에서는 제외.
+  freeMembers: ['영민'],
   startDate: '2026-12-07',
   totalSessions: 24,
   startPage: 7,
@@ -550,6 +560,96 @@ function parseChat(text) {
   return completions;
 }
 
+// 자유 완독 기록: "[닉네임] [오전/오후 H:MM] M/D 이름_..." 첫 줄에서 이름_ 뒤 마지막 숫자를 진도로 본다.
+function parseFree(text) {
+  const names = CONFIG.freeMembers || [];
+  if (!names.length) return [];
+  const namePattern = names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const re = new RegExp(`^\\[[^\\]\\n]+\\][ \\t]*\\[(?:오전|오후)[ \\t]*\\d{1,2}:\\d{2}\\][ \\t]*(\\d{1,2})[\\/.](\\d{1,2})\\s+(${namePattern})\\s*_\\s*([^\\n]*)`, 'gm');
+  const stopRe = /\n(?:\[[^\]\n]+\]\s*\[(?:오전|오후)\s*\d|-{5,}\s*\d{4}년)/;
+  const year = parseDate(CONFIG.startDate).getFullYear();
+  const entries = [];
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const tail = m[4];
+    if (/회\s*차/.test(tail)) continue;                 // 회차 인증 형식은 자유 기록이 아님
+    if (!/^\s*(?:[pP]\s*\.?\s*)?\d/.test(tail)) continue; // 이름_ 바로 뒤가 쪽수가 아니면 무시
+    const nums = (tail.match(/\d+/g) || []).map(Number);
+    if (!nums.length) continue;
+    const to = nums[nums.length - 1];
+    const from = nums.length >= 2 ? nums[nums.length - 2] : null;
+    const rest = text.substring(m.index + m[0].length);
+    const stop = rest.match(stopRe);
+    const content = rest.substring(0, stop ? stop.index : rest.length)
+      .replace(/^-{5,}\s*\d{4}년\s*\d{1,2}월\s*\d{1,2}일.*$/gm, '')
+      .trim();
+    const month = +m[1], day = +m[2];
+    // 12월에 시작한 책의 1월 기록은 다음 해로 본다
+    const startMonth = parseDate(CONFIG.startDate).getMonth() + 1;
+    const y = month < startMonth ? year + 1 : year;
+    entries.push({ name: m[3], date: new Date(y, month - 1, day), from, to, content, order: entries.length });
+  }
+  // 이름별로 시간순 진도 계산: 끝쪽을 넘거나 이전보다 작은 숫자는 진도에 반영하지 않음
+  const byName = {};
+  names.forEach(n => byName[n] = { max: 0, entries: [] });
+  entries.sort((a, b) => a.date - b.date || a.order - b.order).forEach(e => {
+    const p = byName[e.name];
+    if (e.to > CONFIG.endPage || e.to < CONFIG.startPage) { e.kind = 'invalid'; }
+    else if (e.to <= p.max) { e.kind = 'reread'; }
+    else {
+      e.kind = 'progress';
+      e.rangeFrom = (e.from && e.from < e.to && e.from >= CONFIG.startPage) ? e.from : Math.max(p.max + 1, CONFIG.startPage);
+      p.max = e.to;
+    }
+    p.last = e.date;
+    p.entries.push(e);
+  });
+  return byName;
+}
+
+function freeRangeLabel(e) {
+  if (e.kind === 'progress') return `p.${e.rangeFrom}~${e.to}`;
+  if (e.kind === 'reread') return `p.${e.from ? e.from + '~' : ''}${e.to} 다시 읽기`;
+  return `p.${e.to} (쪽수 확인 필요)`;
+}
+
+// 자유 참여자의 회차 칸: 그 회차 끝쪽까지 읽었으면 ✓(넘어선 날짜), 읽는 중이면 현재 쪽, 아직이면 빈칸(미완료로 표시하지 않음)
+function freeCell(p, s) {
+  if (!p || !p.max) return { kind: 'free-none', label: '·' };
+  if (p.max >= s.endPage) {
+    const e = p.entries.find(x => x.kind === 'progress' && x.to >= s.endPage);
+    return { kind: 'ok', label: `✓${e ? `<span class="date">${fmtShort(e.date)}</span>` : ''}` };
+  }
+  if (p.max >= s.startPage) return { kind: 'today', label: `p.${p.max}` };
+  return { kind: 'free-none', label: '·' };
+}
+
+function groupPageToday(sched, today) {
+  const past = sched.filter(s => s.date <= today);
+  return past.length ? past[past.length - 1].endPage : 0;
+}
+
+function renderFreeCards(free, sched, today) {
+  const names = CONFIG.freeMembers || [];
+  const total = CONFIG.endPage - CONFIG.startPage + 1;
+  const groupPage = groupPageToday(sched, today);
+  const groupPct = groupPage ? Math.min(100, (groupPage - CONFIG.startPage + 1) / total * 100) : 0;
+  return names.map(name => {
+    const p = free[name] || { max: 0, entries: [] };
+    const readPages = p.max ? p.max - CONFIG.startPage + 1 : 0;
+    const pct = Math.round(readPages / total * 100);
+    const finished = p.max >= CONFIG.endPage;
+    return `
+      <div class="person free-person">
+        <div class="name"><span>${escapeHtml(name)}<span class="free-tag">${finished ? '완독' : '자유'}</span></span><span class="pct">${pct}%</span></div>
+        <div class="bar"><div style="width:${Math.min(100, pct)}%"></div>${groupPage ? `<span class="group-mark" style="left:calc(${groupPct.toFixed(1)}% - 1px)" title="모임 진도 p.${groupPage}"></span>` : ''}</div>
+        <div class="stats">
+          <span>${p.max ? `<b>p.${p.max}</b>까지 · 마지막 <b>${fmtShort(p.last)}</b>` : '아직 기록 없음'}</span>
+        </div>
+      </div>`;
+  }).join('');
+}
+
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'
@@ -571,7 +671,8 @@ function classify(comp, sched, today) {
   return { kind: 'ok', label: '✓', date: fmtShort(comp.claimedDate) };
 }
 
-function render(completions) {
+function render(completions, free) {
+  free = free || {};
   const sched = generateSchedule();
   const today = getToday();
   const byPerson = {};
@@ -676,11 +777,12 @@ function render(completions) {
         </div>
       </div>
     `;
-  }).join('');
+  }).join('') + renderFreeCards(free, sched, today);
 
-  renderLogs(completions, sched);
+  renderLogs(completions, sched, free);
 
-  const headRow = `<tr><th>회차</th>${CONFIG.members.map(n => `<th>${n}</th>`).join('')}</tr>`;
+  const freeNames = CONFIG.freeMembers || [];
+  const headRow = `<tr><th>회차</th>${CONFIG.members.map(n => `<th>${n}</th>`).join('')}${freeNames.map(n => `<th>${escapeHtml(n)} <span class="free-tag">자유</span></th>`).join('')}</tr>`;
   const bodyRows = sched.map(s => {
     const isToday = fmtDate(s.date) === fmtDate(today);
     const cells = CONFIG.members.map(name => {
@@ -688,6 +790,9 @@ function render(completions) {
       const r = classify(c, s, today);
       const dateStr = r.date ? `<span class="date">${r.date}</span>` : '';
       return `<td><span class="cell ${r.kind}">${r.label}${dateStr}</span></td>`;
+    }).join('') + freeNames.map(name => {
+      const r = freeCell(free[name], s);
+      return `<td><span class="cell ${r.kind}">${r.label}</span></td>`;
     }).join('');
     const label = `${s.session}회 <span class="pages">${fmtShort(s.date)}(${dayOfWeek(s.date)}) · p.${s.startPage}~${s.endPage}</span>`;
     return `<tr${isToday?' class="today"':''}><td>${label}</td>${cells}</tr>`;
@@ -705,7 +810,9 @@ function renderEmpty() {
   document.getElementById('log-master').style.display = 'none';
 }
 
-function renderLogs(completions, sched) {
+function renderLogs(completions, sched, free) {
+  free = free || {};
+  const freeNames = (CONFIG.freeMembers || []).filter(n => free[n] && free[n].entries.length);
   const filters = document.getElementById('log-filters');
   const list = document.getElementById('log-list');
   const totalEl = document.getElementById('log-total');
@@ -714,11 +821,11 @@ function renderLogs(completions, sched) {
 
   filters.innerHTML = `
     <button class="log-filter active" data-name="all">전체</button>
-    ${CONFIG.members.map(n => `<button class="log-filter" data-name="${escapeHtml(n)}">${escapeHtml(n)}</button>`).join('')}
+    ${CONFIG.members.concat(CONFIG.freeMembers || []).map(n => `<button class="log-filter" data-name="${escapeHtml(n)}">${escapeHtml(n)}</button>`).join('')}
   `;
   list.dataset.filter = 'all';
 
-  if (completions.length === 0) {
+  if (completions.length === 0 && freeNames.length === 0) {
     totalEl.innerHTML = '전체 <b>0</b>편';
     masterEl.style.display = 'none';
     list.innerHTML = '<div class="empty-section">아직 작성된 로그가 없어요.</div>';
@@ -730,7 +837,7 @@ function renderLogs(completions, sched) {
       bySession[c.session][c.name] = c;
     });
     const sessionNums = Object.keys(bySession).map(Number).sort((a, b) => a - b);
-    const sessionCount = sessionNums.length;
+    const sessionCount = sessionNums.length + freeNames.length;
     totalEl.innerHTML = `전체 <b>${sessionCount}</b>편`;
     masterEl.open = false;
     const updateMasterLabel = () => {
@@ -763,6 +870,26 @@ function renderLogs(completions, sched) {
             <span class="session-count">${doneCount}/${total} 완료</span>
           </summary>
           <div class="session-body">${memberBlocks}</div>
+        </details>`;
+    }).join('') + freeNames.map(name => {
+      const list = free[name].entries.filter(e => e.kind !== 'invalid');
+      const blocks = list.map(e => {
+        const text = e.content ? escapeHtml(e.content) : '<em style="color:var(--ink-soft)">(느낀점 없음)</em>';
+        return `
+          <div class="member-content" data-name="${escapeHtml(name)}" data-session="free">
+            <div class="member-name">${escapeHtml(name)}<span class="member-date">${fmtShort(e.date)} · ${escapeHtml(freeRangeLabel(e))}</span></div>
+            <div class="member-text">${text}</div>
+          </div>`;
+      }).reverse().join('');
+      return `
+        <details class="session-block">
+          <summary>
+            <span class="session-num">자유</span>
+            <span class="session-date">${escapeHtml(name)}</span>
+            <span class="session-pages">p.${free[name].max || '-'}까지</span>
+            <span class="session-count">${list.length}편</span>
+          </summary>
+          <div class="session-body">${blocks}</div>
         </details>`;
     }).join('');
   }
@@ -879,7 +1006,7 @@ function handleDeepLink() {
 function loadText(text, source) {
   try {
     const comps = parseChat(text);
-    render(comps);
+    render(comps, parseFree(text));
     document.getElementById('source-note').textContent = `${source} · ${comps.length}건 인식`;
     document.getElementById('err').style.display = 'none';
     attachImages();

@@ -39,11 +39,30 @@ $head = Get-Content -Path $src.FullName -Encoding UTF8 -TotalCount 2
 # 대시보드와 같은 기준: 메시지 첫머리([닉네임] [오전/오후 H:MM]) 바로 뒤의 "M/D 이름_N회차 미션완료"만 셈(공지·예시 제외)
 $count = (Select-String -Path $src.FullName -Pattern '^\[[^\]]+\]\s*\[(오전|오후)\s*\d{1,2}:\d{2}\]\s*\d{1,2}[/.]\d{1,2}\s+[^\s_]+\s*_\s*\d+\s*회\s*차\s*미\s*션\s*완\s*료' -Encoding UTF8).Count
 
+# 대화방 이름(첫 줄)으로 책을 자동 선택: "사피엔스(2026.10.19~) 님과 카카오톡 대화" → books.json 제목 "사피엔스"
+$bookNote = '(bat 기본값)'
+$room = ($head[0] -replace '\s*님과 카카오톡 대화\s*$', '' -replace '\([^)]*\)', '' -replace '\s', '')
+if ($room) {
+  $books = (Get-Content (Join-Path $repo 'books.json') -Raw -Encoding UTF8 | ConvertFrom-Json).books
+  $hits = @($books | Where-Object {
+    $t = $_.title -replace '\s', ''
+    $t.StartsWith($room) -or $room.StartsWith($t)
+  })
+  if ($hits.Count -eq 1) {
+    if ($hits[0].slug -ne $Book) { $bookNote = "(대화방 이름으로 자동 선택, bat 기본값 $Book 대신)" }
+    else { $bookNote = '(대화방 이름과 일치)' }
+    $Book = $hits[0].slug
+    $target = Join-Path $repo "$Book\chat.txt"
+  } else {
+    $bookNote = '(대화방 이름과 맞는 책을 못 찾아 bat 기본값 사용 - 대상이 맞는지 꼭 확인)'
+  }
+}
+
 Write-Host "반영할 파일 : $($src.FullName)"
 Write-Host "저장 시각   : $($src.LastWriteTime)"
 Write-Host "대화방      : $($head[0])"
 Write-Host "미션완료 글 : $count 건"
-Write-Host "대상        : $Book\chat.txt"
+Write-Host "대상        : $Book\chat.txt $bookNote"
 Write-Host ""
 $ok = Read-Host "이 파일로 반영할까요? (Y/N)"
 if ($ok -notmatch '^[Yy]') { Write-Host "취소했습니다."; exit 0 }
